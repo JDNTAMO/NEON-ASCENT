@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <style>
+        * { touch-action: none; -webkit-tap-highlight-color: transparent; user-select: none; }
+        body { text-align: center; font-family: 'Courier New', monospace; background: #000; color: white; margin: 0; overflow: hidden; }
+        .dashboard { display: flex; justify-content: space-around; padding: 10px; background: rgba(0,0,0,0.9); border-bottom: 2px solid #0ff; height: 45px; align-items: center; }
+        .stat { font-weight: bold; font-size: 11px; color: #0ff; }
+        #v { transition: 0.2s; display: inline-block; font-size: 14px; }
+        .hit-anim { color: #f00; transform: scale(1.4); }
+        .progress-cont { width: 80px; height: 8px; background: #111; border: 1px solid #0ff; border-radius: 4px; overflow: hidden; margin-top: 4px; }
+        #p-bar { width: 0%; height: 100%; background: #0ff; transition: 0.3s; }
+        canvas { display: block; margin: 5px auto; width: 95vw; height: 350px; border-radius: 8px; border: 1px solid #222; background: #000; }
+        .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; max-width: 280px; margin: 5px auto; padding: 5px; }
+        .ctrl { width: 65px; height: 65px; background: rgba(0,255,255,0.1); border: 2px solid #0ff; border-radius: 50%; color: #0ff; font-size: 25px; display: flex; align-items: center; justify-content: center; }
+        .ctrl:active { background: rgba(0,255,255,0.4); }
+        #overlay, #pause-overlay { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(0,0,0,0.95); padding: 25px; border: 2px solid #0ff; border-radius: 15px; z-index: 10; width: 240px; box-shadow: 0 0 20px #0ff; }
+        #pause-overlay { display: none; border-color: #fff; box-shadow: 0 0 20px #fff; }
+        button { background: #0ff; color: #000; border: none; padding: 15px; font-weight: bold; border-radius: 5px; width: 100%; font-size: 16px; }
+    </style>
+</head>
+<body>
+    <audio id="mD" loop src="https://www.soundhelix.com/examples/mp3/SoundHelix-Song-8.mp3"></audio>
+
+    <div class="dashboard">
+        <div class="stat">HP<br><span id="v">❤️❤️❤️</span></div>
+        <div class="stat">MISIÓN<br><div class="progress-cont"><div id="p-bar"></div></div></div>
+        <div class="stat">BOSS<br><span id="bh">--</span></div>
+    </div>
+
+    <div id="overlay">
+        <h2 id="msg" style="color:#0ff; margin:0;">NEÓN ASCENT</h2>
+        <p id="sub" style="font-size: 11px; margin: 15px 0;">¡JEFE CADA 50 CHIPS!</p>
+        <button id="startBtn">INICIAR</button>
+    </div>
+
+    <div id="pause-overlay">
+        <h2 style="color:#fff; margin:0;">PAUSA</h2>
+        <button onclick="togglePause()" style="background:#fff; margin-top:15px;">REANUDAR</button>
+    </div>
+    
+    <canvas id="g" width="300" height="350"></canvas>
+
+    <div class="pad">
+        <div></div><div class="ctrl" id="btn-u">▲</div><div></div>
+        <div class="ctrl" id="btn-l">◀</div><div class="ctrl" id="btn-p">⏸</div><div class="ctrl" id="btn-r">▶</div>
+        <div></div><div class="ctrl" id="btn-d">▼</div><div></div>
+    </div>
+
+    <script>
+        const c=document.getElementById("g"), x=c.getContext("2d"), aD=document.getElementById("mD");
+        let p, targetP, sc, currentBossCount, vi, inv, frame, playing=false, paused=false, shake=0, tilt=0;
+        let stars = [], stars2 = [], meteors = [], bullets = [], floaters = [], beams = [];
+        let boss = { active: false, x: 120, y: -100, hp: 12, dx: 2, hit: 0 };
+        let chip = { x: 150, y: -50 };
+
+        for(let i=0; i<30; i++) stars.push({x:Math.random()*300, y:Math.random()*350, v:0.5});
+        for(let i=0; i<20; i++) stars2.push({x:Math.random()*300, y:Math.random()*350, v:2});
+
+        const controls = {
+            'btn-u': () => { if(!paused && targetP.y > 60) targetP.y -= 45; },
+            'btn-d': () => { if(!paused && targetP.y < 300) targetP.y += 45; },
+            'btn-l': () => { if(!paused && targetP.x > 40) { targetP.x -= 45; tilt = -0.3; } },
+            'btn-r': () => { if(!paused && targetP.x < 260) { targetP.x += 45; tilt = 0.3; } },
+            'btn-p': () => { togglePause(); }
+        };
+
+        Object.keys(controls).forEach(id => {
+            document.getElementById(id).addEventListener('touchstart', (e) => { e.preventDefault(); controls[id](); });
+        });
+
+        document.getElementById('startBtn').onclick = startGame;
+
+        function togglePause() { 
+            if (playing) { 
+                paused = !paused; 
+                document.getElementById('pause-overlay').style.display = paused ? 'block' : 'none'; 
+                paused ? aD.pause() : aD.play(); // Pausa la música también
+            } 
+        }
+
+        function startGame() {
+            aD.play(); // ¡DALE PLAY A LA MÚSICA!
+            p={x:150, y:280}; targetP={x:150, y:280}; sc=0; currentBossCount=0; vi=3; inv=0; frame=0; tilt=0;
+            chip={x:Math.random()*240+30, y:50}; paused=false;
+            meteors=[]; bullets=[]; floaters=[]; beams=[];
+            boss={ active: false, x: 120, y: -100, hp: 15, dx: 2, hit: 0 };
+            document.getElementById("p-bar").style.width = "0%";
+            document.getElementById("v").innerText = "❤️❤️❤️";
+            document.getElementById("bh").innerText = "--";
+            document.getElementById("overlay").style.display="none";
+            playing=true; d();
+        }
+
+        function d(){
+            if(!playing) return;
+            if(!paused) {
+                frame++; if(shake > 0) shake--;
+                p.x += (targetP.x - p.x) * 0.15;
+                p.y += (targetP.y - p.y) * 0.15;
+                tilt *= 0.85;
+
+                stars.forEach(s => { s.y += s.v; if(s.y>350) s.y=0; });
+                stars2.forEach(s => { s.y += s.v * (boss.active?0.5:2); if(s.y>350) s.y=0; });
+
+                if(sc - (currentBossCount * 50) >= 50 && !boss.active) {
+                    boss.active = true;
+                    boss.hp = 15 + (currentBossCount * 5);
+                    boss.y = -100;
+                }
+
+                if(boss.active) {
+                    let fur = boss.hp <= 6;
+                    if(boss.y < 50) boss.y += 1.5;
+                    boss.x += boss.dx * (fur ? 1.8 : 1);
+                    if(boss.x < 10 || boss.x > 230) boss.dx *= -1;
+                    if(frame % (fur ? 30 : 60) == 0) bullets.push({x: boss.x+30, y: boss.y+30, speed: fur ? 7 : 4.5});
+                }
+
+                bullets.forEach((b, i) => {
+                    b.y += b.speed;
+                    if(Math.abs(p.x - b.x) < 18 && Math.abs(p.y - b.y) < 18 && inv <= 0) {
+                        vi--; inv=70; shake=20; bullets.splice(i, 1); hitFeedback();
+                    }
+                    if(b.y > 350) bullets.splice(i, 1);
+                });
+
+                chip.y += (boss.active ? 0.8 : 2.5);
+                if(chip.y > 350) chip={x:Math.random()*240+30, y:-20};
+
+                if (Math.abs(p.x - chip.x) < 22 && Math.abs(p.y - chip.y) < 22) {
+                    sc++; floaters.push({x: p.x, y: p.y, life: 30});
+                    let prog = ((sc % 50) / 50) * 100;
+                    document.getElementById("p-bar").style.width = (boss.active ? 100 : (prog==0 && sc>0 ? 100 : prog)) + "%";
+                    if(boss.active) { 
+                        beams.push({x1: p.x, y1: p.y, x2: boss.x+30, y2: boss.y+15, life: 10});
+                        boss.hp--; boss.hit = 5; shake=15;
+                        if(boss.hp <= 0) { 
+                            boss.active = false; currentBossCount++; 
+                            document.getElementById("bh").innerText = "--";
+                            document.getElementById("p-bar").style.width = "0%";
+                        } 
+                    }
+                    chip={x:Math.random()*240+30, y:-20};
+                }
+
+                if(!boss.active && frame % 40 == 0) {
+                    let r = [8, 12, 20][Math.floor(Math.random()*3)];
+                    meteors.push({x:Math.random()*270, y:-40, r:r, v: (30/r) + 1.5});
+                }
+                meteors.forEach((m, i) => {
+                    m.y += m.v;
+                    if(Math.hypot(p.x-m.x, p.y-m.y) < m.r+12 && inv<=0) {
+                        vi--; inv=70; shake=25; hitFeedback();
+                    }
+                    if(m.y > 400) meteors.splice(i, 1);
+                });
+                if(inv > 0) inv--;
+            }
+
+            let bg = (sc < 25) ? "#000" : (sc < 50 ? "#05001a" : "#1a0005");
+            x.fillStyle = bg; x.fillRect(0,0,300,350);
+            x.fillStyle = "#444"; stars.forEach(s => x.fillRect(s.x, s.y, 1, 1));
+            x.fillStyle = (sc >= 25) ? "#0ff" : "#fff"; stars2.forEach(s => x.fillRect(s.x, s.y, 1.5, 1.5));
+            x.save(); if(shake > 0) x.translate(Math.random()*8-4, Math.random()*8-4);
+            beams.forEach(b => { x.strokeStyle = "#0f0"; x.lineWidth = 4; x.beginPath(); x.moveTo(b.x1, b.y1); x.lineTo(b.x2, b.y2); x.stroke(); });
+            if(boss.active) {
+                let fur = boss.hp <= 6;
+                document.getElementById("bh").innerText = "👾" + boss.hp;
+                x.fillStyle = (boss.hit > 0) ? "#fff" : (fur ? "#f0f" : "#f00");
+                if(!paused && boss.hit > 0) boss.hit--;
+                x.fillRect(boss.x, boss.y, 60, 30);
+                x.fillStyle = "#ff0"; x.fillRect(boss.x+10, boss.y+22, 40, 4);
+            }
+            bullets.forEach(b => { x.fillStyle = "#f44"; x.fillRect(b.x, b.y, 4, 12); });
+            x.save(); x.translate(p.x, p.y); x.rotate(tilt);
+            if(inv % 10 < 5) {
+                x.fillStyle = "#fff"; x.fillRect(-10, -10, 20, 15);
+                x.fillStyle = "#0ff"; x.fillRect(-3, -16, 6, 6);
+                x.fillStyle = (frame%4<2)?"#fb0":"#f44";
+                x.fillRect(-8, 5, 4, 8); x.fillRect(4, 5, 4, 8);
+            }
+            x.restore();
+            x.fillStyle = "#0f0"; x.shadowBlur=paused?0:15; x.shadowColor="#0f0";
+            x.fillRect(chip.x-7, chip.y-7, 14, 14); x.shadowBlur=0;
+            meteors.forEach(m => { x.fillStyle = "#666"; x.beginPath(); x.arc(m.x, m.y, m.r, 0, 7); x.fill(); });
+            x.restore(); 
+            if(vi<=0) { playing=false; aD.pause(); end(); }
+            requestAnimationFrame(d);
+        }
+
+        function hitFeedback() {
+            const vE = document.getElementById("v"); vE.classList.add("hit-anim");
+            setTimeout(() => { vE.innerText = "❤️".repeat(vi > 0 ? vi : 0); vE.classList.remove("hit-anim"); }, 300);
+        }
+
+        function end() {
+            let rango = "CHATARRA";
+            if(currentBossCount >= 1) rango = vi==3 ? "LEYENDA ESTELAR" : "COMANDANTE";
+            else if(sc >= 50) rango = "VETERANO NEÓN";
+            else if(sc >= 25) rango = "PILOTO CADETE";
+            
+            document.getElementById("overlay").style.display="block";
+            document.getElementById("msg").innerText = "FIN DE TRANSMISIÓN";
+            document.getElementById("sub").innerHTML = `CHIPS: ${sc}<br>JEFES: ${currentBossCount}<br>RANGO: ${rango}`;
+        }
+    </script>
+</body>
+</html>
